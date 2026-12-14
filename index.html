@@ -196,7 +196,7 @@ img.thumb[data-view-img]{ cursor:zoom-in; }
 <div id="top-bar">
   <button type="button" id="sidebar-toggle-btn" aria-label="Abrir menú">☰</button>
   <div>
-    <h1 style="margin:0;">Verificador de pedidos <span class="muted" style="font-size:12px; font-weight:400;">V2.15</span></h1>
+    <h1 style="margin:0;">Verificador de pedidos <span class="muted" style="font-size:12px; font-weight:400;">V2.16</span></h1>
     <p class="muted" style="margin:2px 0 0;">Rios Performance - almacén</p>
   </div>
 </div>
@@ -225,10 +225,10 @@ img.thumb[data-view-img]{ cursor:zoom-in; }
       <h2>Respaldo de datos</h2>
       <p class="muted">Tu catálogo y tus despachos viven solo en este equipo. Guarda una copia de vez en cuando para no perderlos si cambias de equipo o se borra el navegador.</p>
       <button type="button" id="btn-export-backup" class="btn-secondary" style="margin-bottom:4px;">Exportar respaldo</button>
-      <p class="muted" style="font-size:12px; margin:0 0 12px;">Se guarda solo en la carpeta <b>Descargas</b> del teléfono o de la PC, con el nombre <b>respaldo_pedidos_fecha_hora.json</b>.</p>
+      <p class="muted" style="font-size:12px; margin:0 0 12px;">Se guarda en la carpeta <b>Descargas</b> como <b>respaldo_pedidos_fecha_hora.bak</b>. Para llevarlo a otro equipo, envíalo por WhatsApp o súbelo a Drive; en el teléfono <b>no lo abras</b> con otra app, solo descárgalo.</p>
       <input type="file" id="import-backup-input" class="hidden">
       <button type="button" id="btn-import-backup" class="btn-secondary" style="margin-bottom:4px;">Importar respaldo</button>
-      <p class="muted" style="font-size:12px; margin:0;">Elige el archivo <b>respaldo_pedidos_…</b> de la carpeta Descargas. Se suma a lo que ya tienes y no borra nada.</p>
+      <p class="muted" style="font-size:12px; margin:0;">Busca el archivo <b>respaldo_pedidos_…</b>: escribe «respaldo» en el buscador del selector, o míralo en «Recientes», «Descargas» o «Drive». Se suma a lo que ya tienes y no borra nada.</p>
       <p id="backup-status" class="muted" style="margin-top:8px;"></p>
     </div>
   </div>
@@ -2863,21 +2863,23 @@ function exportBackup(){
     const movs = loadMovimientos();
     const backup = {
       app: 'verificador_pedidos_rios_performance',
-      version: 'V2.15',
+      version: 'V2.16',
       exportedAt: Date.now(),
       inventario: { stock: invStock, activo: invAct, cerrados: invCer },
       productCatalog: productCatalog,
       movimientos: movs
     };
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-    const name = 'respaldo_pedidos_' + backupStamp() + '.json';
+    // V2.16: extensión .bak y tipo genérico. Con .json, WhatsApp y el teléfono lo tratan como texto y lo abren con WPS u otro
+    // editor; al guardarlo desde ahí el archivo se dañaba (llegaba de 194 bytes). Un .bak se descarga tal cual y nadie lo abre.
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/octet-stream' });
+    const name = 'respaldo_pedidos_' + backupStamp() + '.bak';
     // V2.15: downloadBlob espera 2 s antes de soltar el archivo temporal (soltarlo al instante podía
     // cancelar la descarga en algunos Android). El archivo va a la carpeta Descargas del navegador.
     downloadBlob(blob, name);
     const kb = blob.size / 1024;
     const peso = kb >= 1024 ? (kb / 1024).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(kb)) + ' KB';
     statusEl.textContent = '✓ Respaldo guardado en Descargas: ' + name + ' (' + Object.keys(productCatalog).length + ' productos, '
-      + movs.length + ' movimientos, ' + peso + '). Para encontrarlo en el celular: app «Archivos» → «Descargas», o toca la notificación de descarga de Chrome.';
+      + movs.length + ' movimientos, ' + peso + '). Para llevarlo a otro equipo, envíalo por WhatsApp o súbelo a Drive; allá no lo abras con otra app, solo descárgalo e impórtalo desde esta pantalla.';
   }catch(e){
     statusEl.textContent = '⚠ No se pudo crear el respaldo (' + (e.message || e) + '). Inténtalo otra vez.';
   }
@@ -2891,13 +2893,20 @@ function importBackupFile(file){
   reader.onload = function(){
     try{
       // V2.15: se revisa que sea de verdad un respaldo antes de tocar nada (antes cualquier .json decía «Importado: 0…»)
+      // V2.16: se ignora el BOM y los espacios; si algo se coló antes o después del contenido, se toma de la primera { a la última }
       let data = null;
-      try{ data = JSON.parse(reader.result); }catch(pe){ data = null; }
+      const raw = String(reader.result || '').replace(/^\uFEFF/, '').trim();
+      try{ data = JSON.parse(raw); }catch(pe){
+        const i0 = raw.indexOf('{'), j0 = raw.lastIndexOf('}');
+        if(i0 >= 0 && j0 > i0){ try{ data = JSON.parse(raw.slice(i0, j0 + 1)); }catch(pe2){ data = null; } }
+      }
       const looksBackup = data && typeof data === 'object' && (data.app === 'verificador_pedidos_rios_performance'
         || (data.productCatalog && typeof data.productCatalog === 'object') || Array.isArray(data.movimientos)
         || (data.barcodeCatalog && typeof data.barcodeCatalog === 'object') || Array.isArray(data.despachos));
       if(!looksBackup){
-        statusEl.textContent = '⚠ «' + fname + '» no es un respaldo de Verificador de pedidos. Elige el archivo «respaldo_pedidos_…» de la carpeta Descargas. No se cambió nada.';
+        const prev = raw.slice(0, 40).replace(/\s+/g, ' ');
+        statusEl.textContent = '⚠ «' + fname + '» (' + file.size + ' bytes) no es un respaldo de Verificador de pedidos' + (prev ? ': empieza con «' + prev + '»' : ': está vacío')
+          + '. Si lo abriste y lo guardaste con otra app (WPS, un editor de texto), se pudo dañar: usa el archivo original, tal como se exportó. No se cambió nada.';
         return;
       }
       let addedCatalog = 0;
