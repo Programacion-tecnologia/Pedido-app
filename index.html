@@ -196,7 +196,7 @@ img.thumb[data-view-img]{ cursor:zoom-in; }
 <div id="top-bar">
   <button type="button" id="sidebar-toggle-btn" aria-label="Abrir menú">☰</button>
   <div>
-    <h1 style="margin:0;">Verificador de pedidos <span class="muted" style="font-size:12px; font-weight:400;">V2.14</span></h1>
+    <h1 style="margin:0;">Verificador de pedidos <span class="muted" style="font-size:12px; font-weight:400;">V2.15</span></h1>
     <p class="muted" style="margin:2px 0 0;">Rios Performance - almacén</p>
   </div>
 </div>
@@ -223,11 +223,13 @@ img.thumb[data-view-img]{ cursor:zoom-in; }
 
     <div class="card" style="margin-top:14px;">
       <h2>Respaldo de datos</h2>
-      <p class="muted">Tu catálogo y tus despachos viven solo en este celular/navegador. Guarda una copia de vez en cuando para no perderlos si cambias de equipo o se borra el navegador.</p>
-      <button type="button" id="btn-export-backup" class="btn-secondary" style="margin-bottom:8px;">Exportar respaldo</button>
-      <input type="file" id="import-backup-input" accept="application/json" class="hidden">
-      <button type="button" id="btn-import-backup" class="btn-secondary">Importar respaldo</button>
-      <p id="backup-status" class="muted" style="margin-top:6px;"></p>
+      <p class="muted">Tu catálogo y tus despachos viven solo en este equipo. Guarda una copia de vez en cuando para no perderlos si cambias de equipo o se borra el navegador.</p>
+      <button type="button" id="btn-export-backup" class="btn-secondary" style="margin-bottom:4px;">Exportar respaldo</button>
+      <p class="muted" style="font-size:12px; margin:0 0 12px;">Se guarda solo en la carpeta <b>Descargas</b> del teléfono o de la PC, con el nombre <b>respaldo_pedidos_fecha_hora.json</b>.</p>
+      <input type="file" id="import-backup-input" class="hidden">
+      <button type="button" id="btn-import-backup" class="btn-secondary" style="margin-bottom:4px;">Importar respaldo</button>
+      <p class="muted" style="font-size:12px; margin:0;">Elige el archivo <b>respaldo_pedidos_…</b> de la carpeta Descargas. Se suma a lo que ya tienes y no borra nada.</p>
+      <p id="backup-status" class="muted" style="margin-top:8px;"></p>
     </div>
   </div>
 
@@ -2849,33 +2851,55 @@ function renderInicioStats(){
 }
 
 // --- Respaldo: exportar / importar ---
+// V2.15: fecha y hora LOCAL para el nombre (con toISOString salía la fecha de mañana después de las 7 pm en Perú
+// y dos respaldos del mismo día se llamaban igual, quedando como «respaldo (1).json»).
+function backupStamp(){
+  const d = new Date(), p = x => String(x).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + '_' + p(d.getHours()) + '-' + p(d.getMinutes());
+}
 function exportBackup(){
-  const backup = {
-    app: 'verificador_pedidos_rios_performance',
-    version: 'V2.14',
-    exportedAt: Date.now(),
-    inventario: { stock: invStock, activo: invAct, cerrados: invCer },
-    productCatalog: productCatalog,
-    movimientos: loadMovimientos()
-  };
-  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'respaldo_pedidos_' + new Date().toISOString().slice(0, 10) + '.json';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-  document.getElementById('backup-status').textContent = 'Respaldo descargado.';
+  const statusEl = document.getElementById('backup-status');
+  try{
+    const movs = loadMovimientos();
+    const backup = {
+      app: 'verificador_pedidos_rios_performance',
+      version: 'V2.15',
+      exportedAt: Date.now(),
+      inventario: { stock: invStock, activo: invAct, cerrados: invCer },
+      productCatalog: productCatalog,
+      movimientos: movs
+    };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const name = 'respaldo_pedidos_' + backupStamp() + '.json';
+    // V2.15: downloadBlob espera 2 s antes de soltar el archivo temporal (soltarlo al instante podía
+    // cancelar la descarga en algunos Android). El archivo va a la carpeta Descargas del navegador.
+    downloadBlob(blob, name);
+    const kb = blob.size / 1024;
+    const peso = kb >= 1024 ? (kb / 1024).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(kb)) + ' KB';
+    statusEl.textContent = '✓ Respaldo guardado en Descargas: ' + name + ' (' + Object.keys(productCatalog).length + ' productos, '
+      + movs.length + ' movimientos, ' + peso + '). Para encontrarlo en el celular: app «Archivos» → «Descargas», o toca la notificación de descarga de Chrome.';
+  }catch(e){
+    statusEl.textContent = '⚠ No se pudo crear el respaldo (' + (e.message || e) + '). Inténtalo otra vez.';
+  }
 }
 
 function importBackupFile(file){
   const statusEl = document.getElementById('backup-status');
+  const fname = file && file.name ? file.name : 'el archivo';
+  statusEl.textContent = 'Leyendo «' + fname + '»…';
   const reader = new FileReader();
   reader.onload = function(){
     try{
-      const data = JSON.parse(reader.result);
+      // V2.15: se revisa que sea de verdad un respaldo antes de tocar nada (antes cualquier .json decía «Importado: 0…»)
+      let data = null;
+      try{ data = JSON.parse(reader.result); }catch(pe){ data = null; }
+      const looksBackup = data && typeof data === 'object' && (data.app === 'verificador_pedidos_rios_performance'
+        || (data.productCatalog && typeof data.productCatalog === 'object') || Array.isArray(data.movimientos)
+        || (data.barcodeCatalog && typeof data.barcodeCatalog === 'object') || Array.isArray(data.despachos));
+      if(!looksBackup){
+        statusEl.textContent = '⚠ «' + fname + '» no es un respaldo de Verificador de pedidos. Elige el archivo «respaldo_pedidos_…» de la carpeta Descargas. No se cambió nada.';
+        return;
+      }
       let addedCatalog = 0;
       let addedMovimientos = 0;
 
@@ -2978,13 +3002,13 @@ function importBackupFile(file){
       msg += '.' + invNote;
       if(repair.merged.length) msg += ' Se corrigieron ' + repair.merged.length + ' código(s) mal leídos por versiones anteriores (' + repair.merged.join(', ') + ').';
       if(backupBarcodeConflicts.length) msg += ' ⚠ ' + backupBarcodeConflicts.length + ' código(s) de barras ya estaban en otro producto y no se cambiaron: ' + backupBarcodeConflicts.slice(0, 5).join(', ') + (backupBarcodeConflicts.length > 5 ? '…' : '') + '.';
-      statusEl.textContent = msg;
+      statusEl.textContent = '✓ «' + fname + '»: ' + msg + ' No se borró nada de lo que ya tenías.';
     }catch(e){
-      statusEl.textContent = 'No se pudo leer este archivo de respaldo (' + e.message + ').';
+      statusEl.textContent = '⚠ No se pudo leer «' + fname + '» (' + e.message + ').';
     }
   };
   reader.onerror = function(){
-    statusEl.textContent = 'No se pudo leer el archivo.';
+    statusEl.textContent = '⚠ No se pudo leer «' + fname + '».';
   };
   reader.readAsText(file);
 }
